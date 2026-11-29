@@ -19,5 +19,18 @@ namespace Horizon.Ui {
 
         /// <summary>A fire's flicker phase, so no two flicker together.</summary>
         public int Seed;
+
+        /// <summary>In a building's or dungeon's cell (a hearth), lit by the plugin only through a shadow map.</summary>
+        public bool Indoor;
+
+        /// <summary>
+        /// Where the game puts this light (a model's light, not a fire): the object's frame and the light's offset in
+        /// the model, which for the lanterns is (-2, -2, 2) m, off to the side, while X, Y, Z are in the lamp itself.
+        /// </summary>
+        public bool FromModel;
+
+        public float GameX;
+        public float GameY;
+        public float GameZ;
     }
 }

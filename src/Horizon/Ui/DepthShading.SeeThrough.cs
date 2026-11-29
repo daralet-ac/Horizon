@@ -14,8 +14,15 @@ namespace Horizon.Ui {
     /// when written.
     /// </summary>
     internal sealed partial class DepthShading {
-        /// <summary>How quickly a difference from the copy after the lamp pass counts as drawn over (times its length).</summary>
-        private const float DrawnOverScale = 8;
+        /// <summary>How quickly a difference from the copy after the lamp pass counts as drawn over (times its length); a
+        /// test run's `set seethrough N` (8 was the first build's), 0 for off, the default: see CLAUDE.md.</summary>
+        public static float DrawnOverScale = 0;
+
+        /// <summary>
+        /// How much of a difference is only a tint and gives nothing back (seethrough.ps.hlsl); a test run's `set
+        /// seethroughtint N`, in hundredths.
+        /// </summary>
+        public static float TintOnly = 0.25f;
 
         private IntPtr seeThroughShader;
 
@@ -49,7 +56,7 @@ namespace Horizon.Ui {
             }
 
             Slot<SetShaderCall>(device, SetPixelShaderSlot)(com, seeThroughShader);
-            Slot<SetConstantsCall>(device, SetPixelShaderConstantSlot)(com, 0, new[] { DrawnOverScale, 0, 0, 0 }, 1);
+            Slot<SetConstantsCall>(device, SetPixelShaderConstantSlot)(com, 0, new[] { DrawnOverScale, TintOnly, 0, 0 }, 1);
             device.DrawUserPrimitives(PrimitiveType.TriangleStrip, 2, Quad);
             device.SetTexture(1, null);
             device.SetTexture(2, null);

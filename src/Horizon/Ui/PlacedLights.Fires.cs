@@ -95,6 +95,7 @@ namespace Horizon.Ui {
         private static void AddCellFires(List<PlacedLight> found, uint id, DatDatabase portal, EnvCell cell) {
             var block = id >> 16;
             var burning = new List<(Vector3 Min, Vector3 Max)>();
+            var first = found.Count;
 
             if (cell.Surfaces.Any(s => IsFire(portal, 0x08000000u | s))) {
                 var envId = 0x0D000000u | cell.EnvironmentId;
@@ -129,6 +130,15 @@ namespace Horizon.Ui {
 
             foreach (var stab in cell.StaticObjects) {
                 AddFires(found, block, portal, stab.Id, stab.Frame);
+                // the cell's lamps too: the game lights them already (so they're never added), but its light of each
+                // is at the model's light offset, not in the lamp, and is moved there by these (PlacedLights.MoveInto)
+                AddLights(found, block, portal, stab.Id, stab.Frame);
+            }
+
+            for (var i = first; i < found.Count; i++) {
+                var light = found[i];
+                light.Indoor = true;
+                found[i] = light;
             }
         }
 

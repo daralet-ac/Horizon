@@ -995,7 +995,14 @@ dotnet test tests/Horizon.Tests/Horizon.Tests.csproj
   the same spot with each part off in turn: only the night made the difference, not the lamp light, the game's lamps,
   shading or where the passes are drawn). After the frame's done, before Glow, each pixel that differs from the copy
   made just after the lamp pass (something drawn over it since) gets the night's change to what's behind it (before
-  less after) put back, as much as it differs. Untested in the game when written. Lamps without a map light unshadowed, as the game's
+  less after) put back, as much as it differs. A difference under 0.25 is only a tint and gives nothing back
+  (`TintOnly`, test steps `set seethroughtint N` in hundredths and `set seethrough N`, the ramp, 0 for off): each lamp
+  post's faint glow sprite counted, and the night came off a whole disc of ground round it, a bright halo (the user,
+  8090, November 2026; at 25 it's the game's own faint glow). **Off by default since** (`DrawnOverScale` 0, the pass
+  and its copy skipped): in Hebian-to's square at night it was what washed the crystals and the lifestone out over
+  lamp-lit ground (the user's screenshots, November 2026); with it off they were deep and solid, as with lamp light off,
+  so the faintness it was made for had gone some other way (likely the game's lamps kept whole for its see-through
+  things, `GameLampSwitch.BeginSeeThrough`). Lamps without a map light unshadowed, as the game's
   always did (they lit nothing before). Shadows go to the `ShadowedLamps` nearest you (8 to start, up to 12: the
   shader's texture slots, s1 to s12, beside the depth), each map's shadow easing in when its lamp takes it and out before
   it's given up (`lampShadowShares`, the shader's `mapShares`); maps are made as their slots are first used, 6 MB each
@@ -1101,6 +1108,44 @@ dotnet test tests/Horizon.Tests/Horizon.Tests.csproj
   (`beforeLamps`, also the night's sampler 13) and just after it (`afterLamps`), and glowbright.ps.hlsl takes a pixel
   that still matches the copy after (nothing drawn over it since) as it looked before the lamp light, and one that
   doesn't (a crystal, a lifestone, a halo, drawn see-through after) as it ends up. Untested in the game when written.
+  **Lamps through walls and blue snow** (the user's screenshots, Hebian-to at night, November 2026): from across a
+  town every house's lamps lit the ground outside, as a lamp with no shadow map lights unblocked; so a lamp in an
+  indoor cell (the game's, or a hearth's fire, `PlacedLight.Indoor`) is the plugin's only as far as its map's share
+  shows, else the game's, which never lights the outdoor ground; a dynamic light's map (a portal's, a spell's) has a
+  20 cm near plane (`DynamicLampNear`), and a lantern's 30 cm (`LampNear`, 1 m before), or a portal against a wall,
+  then a lantern by a pillar, lit the snow behind the wall through it (`depthview 5` showed whose light it was); the
+  Holtburg tavern's beam may shadow the wall under its lantern again. **Lights in the lamps**
+  (`PlacedLights.InTheLamp`; the user, November 2026: "almost every lamp's actual light position is off"): a model's
+  light is placed by its offset in the model, and 8090's lantern (`0x02000719`, 1.4 m tall) has it at (-2, -2, 2) m,
+  a key light 2.8 m off the post; the game puts its own lights so too (`0x54DDC0` combines the object's frame with the
+  offset, `Frame::combine` `0x512DE0`), never seen since it only lights objects with them. So a light beyond the
+  model's own size goes over the object's origin, at its height but under 90% of the model's (`ModelTop`,
+  `ModelRadius`, from Height or the sorting sphere); one within it stays. Each dat light keeps where the game puts it
+  (`PlacedLight.GameX`...) and a game light within a meter of that is the same one, moved into the lamp
+  (`GameMatch`, the game's steady lights only: the dim light it hangs ahead of you once passed within a meter of a
+  lamp post's game place, was moved into the post in its stead, and the post went dark for a few steps, the user's
+  eye, November 2026); a cell's static objects' lights are read for this too (`AddCellFires`). `depthview 5` also logs
+  each light's map slot, map share, indoor flag, colour and reach. `depthview 5` draws a square
+  at each light's place in its hue (`DepthShading.LampMarkers.cs`, fixed-function: in the shader's loop it took the
+  eight-map shader to 3,454 slots). Seen in the game: the markers on the lanterns, shadows from them. A first build
+  matched any light of the game's colour within 10 m and dropped two real lanterns by the hut.
+  The test step `set lamponly N` lights only light N (its number in `depthview 5`'s log lines; -1 for all,
+  `DepthShading.OnlyLamp`): the hut's blue band beside it turned out to be a lantern at its outer corner, not a leak.
+  So **every steady lamp lights warm** (the user's call, November 2026, "the bright warm light for all lamps";
+  `DepthShading.LampWarm`): a lamp not warm already goes 75% of the way to a flame's colour (1, 0.78, 0.5) at its
+  brightest channel's level (`LampWarmPercent`, test step `set lampwarm N`; full warm clashed with the lamps' own
+  blue-white halo, 50% read as moonlight, 75% matched the halo best: the user's call from midnight shots at
+  8090's lamp post, November 2026); in 8090 that's 17 game lights (0.2, 0.39, 0.78), 2 deep blue, 12 white and the
+  dat's lamp posts, while warm lamps, fires and the dat placed lights of Hebian-to keep theirs; dynamic lights (portals, spells) keep the game's colour. Seen in the game: the corner lantern's snow amber (`DepthShading.HandOver`). And lit snow went bright
+  blue: the pass multiplies a picture already blue with the night's ambient, and clipped each channel at twice, so a
+  strong warm lamp only doubled the blue. The lamps' light is now divided by the outdoor light's tint (ambient plus
+  half the sun over its mean, c101, `OutdoorTint`; 1 indoors) and the three channels scaled down together past twice,
+  keeping the lamp's hue. Neither helped in landblock 8090, whose lamp posts' dat light is a deep blue, `0x0064FF`
+  (the client reads it as 0xRRGGBB, `RGBColor::SetColor32` `0x451A60`, as the plugin does; the game never lights with
+  these): a cool placed light now takes a lamp flame's colour at its brightness, a warm one kept
+  (`PlacedLights.LampColour`; the user's call). And an outdoor lamp without a map lights only to the game's reach,
+  not Reach's, at 60% (`UnmappedStrength`), growing to full as its map eases in (the user's call: those posts lit the
+  ground through the houses). Untested in the game when written.
   Teleporting into a building takes the indoor cell and a place in it (`/teleloc 0xA9B40163 [104 39 97]`); a
   place outside the cell is refused without a word.
 - **Drawing inside the game's frame** (`Ui/WorldPass.cs`): billboards and grass drawn on Decal's RenderFrame, after
@@ -1230,7 +1275,8 @@ dotnet test tests/Horizon.Tests/Horizon.Tests.csproj
 - **The loader must build the same every time.** The game holds `bin\Horizon.Loader.dll` open, and the SDK writes
   the git commit into a build's version and pdb by default, so after every commit Visual Studio couldn't copy the
   rebuilt loader over it (MSB3027, "locked by acclient.exe"). The loader's csproj turns both off
-  (`IncludeSourceRevisionInInformationalVersion`, `EnableSourceLink`).
+  (`IncludeSourceRevisionInInformationalVersion`, `EnableSourceLink`), and builds the same in Debug and Release (no
+  configuration attribute, always optimised, no pdb): a Debug build failed to copy over a Release loader the same way.
 - **Piping `dotnet build`/`dotnet test` into `grep` can hang forever**: MSBuild's reused worker nodes keep the pipe open
   after the build ends. Pass `-nodeReuse:false` (and set `MSBUILDDISABLENODEREUSE=1`), or write to a log file and grep that.
 - **Unit tests (net48 MSTest) can't load Decal.Adapter.** Keep Decal types out of anything tested: for example, pass

@@ -67,7 +67,8 @@ namespace Horizon.Ui {
 
         /// <summary>
         /// Where each of the shader's inputs starts, in floats (Shaders/lamps.ps.hlsl's registers times four): places
-        /// c2, colours c42, viewToWorld c82, night c85, the maps' lamps c86 and their shares c98.
+        /// c2, colours c42, viewToWorld c82, night c85, the maps' lamps c86, their shares c98
+        /// and the outdoor light's tint c101.
         /// </summary>
         private const int PlacesAt = 2 * 4;
         private const int ColoursAt = 42 * 4;
@@ -75,13 +76,40 @@ namespace Horizon.Ui {
         private const int NightAt = 85 * 4;
         private const int MapLampsAt = 86 * 4;
         private const int MapSharesAt = 98 * 4;
-        private const int ConstantFloats = 101 * 4;
+        private const int OutdoorTintAt = 101 * 4;
+        private const int ConstantFloats = 102 * 4;
 
         /// <summary>How much your own character's light counts, against a lamp of the same strength.</summary>
         public static float OwnLightShare = 0.3f;
 
         /// <summary>How much deeper a lamp's colour is made (1 as the game has it).</summary>
         private const double Warmth = 1.6;
+
+        /// <summary>How bright a lamp without a shadow map is, against one with (DepthShading.HandOver).</summary>
+        private const float UnmappedStrength = 0.6f;
+
+        /// <summary>
+        /// Every steady lamp lights warm, as bright as its brightest channel (the user's call, November 2026: "the bright
+        /// warm light for all lamps"): landblock 8090's lanterns are a deep blue in the game's own lights, 0x0064FF, and
+        /// lit the snow round the portal hut bright blue. One warm already (Hebian-to's cream, a fire) keeps its colour. A
+        /// dynamic light (a portal's, a spell's) is left as the game has it. LampWarmPercent blends a cool one between
+        /// its own colour (0) and the flame's (100), to try a mix against a blue lamp's own glow in the game.
+        /// </summary>
+        private static (float Red, float Green, float Blue) LampWarm(float red, float green, float blue) {
+            if (red >= blue + 0.1f && red >= green) {
+                return (red, green, blue);
+            }
+
+            var bright = Math.Max(red, Math.Max(green, blue));
+            var t = Math.Max(0, Math.Min(100, LampWarmPercent)) / 100f;
+            return (red + (bright - red) * t, green + (bright * 0.78f - green) * t, blue + (bright * 0.5f - blue) * t);
+        }
+
+        /// <summary>A test run's `set lampwarm N`: how far a cool lamp goes to a flame's colour, 0 to 100.</summary>
+        public static int LampWarmPercent = 75;
+
+        /// <summary>A test run's `set lamponly N`: only the Nth light lit, to tell whose light is where; -1 for all.</summary>
+        public static int OnlyLamp = -1;
 
         /// <summary>The game's own lights reach their falloff times this (read from the client, as it reads it).</summary>
         private const int ReachFactorAt = 0x821CD4;
@@ -205,8 +233,8 @@ namespace Horizon.Ui {
             constants[5] = LampOptions.Shadows ? 1 : 0;
             constants[6] = chosen.Count;
 
-            var forShadows = new List<(Vector3 Place, float Reach, bool Casts)>();
-            var places = new List<(Vector3, float)>();
+            var forShadows = new List<(Vector3 Place, float Reach, bool Casts, float Near)>();
+            var indoor = new bool[chosen.Count];
 
             for (var i = 0; i < chosen.Count; i++) {
                 var (l, place, share, yours) = chosen[i];
@@ -220,6 +248,11 @@ namespace Horizon.Ui {
                 // the light round you counts for OwnLightShare of a lamp: it lit whatever you walked up to, so a room
                 // seemed to light up near its walls and go dark in the open (the user, November 2026)
                 var strength = Math.Min(1, l.Intensity / 10) * (yours ? OwnLightShare : 1) * share;
+
+                // a test run's `set lamponly N`: only that light (its number in depthview 5's list) gives light
+                if (OnlyLamp >= 0 && i != OnlyLamp) {
+                    strength = 0;
+                }
                 // further than the game's own by the Reach setting (not the light round you)
                 var reach = l.Falloff * reachFactor * (yours ? 1 : LampOptions.ClampedReach / 100f);
                 var o = PlacesAt + i * 4;
@@ -231,20 +264,15 @@ namespace Horizon.Ui {
                 // straight onto the texture, warm through and through, where this adds light over the ambient, which
                 // washed the warmth out of a lit character (the user, November 2026)
                 var c = ColoursAt + i * 4;
-                constants[c] = (float)Math.Pow(l.Red, Warmth) * strength;
-                constants[c + 1] = (float)Math.Pow(l.Green, Warmth) * strength;
-                constants[c + 2] = (float)Math.Pow(l.Blue, Warmth) * strength;
+                var (red, green, blue) = l.Dynamic ? (l.Red, l.Green, l.Blue) : LampWarm(l.Red, l.Green, l.Blue);
+                constants[c] = (float)Math.Pow(red, Warmth) * strength;
+                constants[c + 1] = (float)Math.Pow(green, Warmth) * strength;
+                constants[c + 2] = (float)Math.Pow(blue, Warmth) * strength;
                 constants[c + 3] = -1;
-                forShadows.Add((place, reach, !yours));
+                forShadows.Add((place, reach, !yours, l.Dynamic ? DynamicLampNear : LampNear));
 
-                // the game's own light of it dimmed by the plugin's share, so the two cross-fade; the light round you
-                // stays the game's
-                if (!yours) {
-                    places.Add((place, 1 - share));
-                }
+                indoor[i] = !yours && (l.Cell & 0xFFFF) >= 0x100;
             }
-
-            GameLampSwitch.Places = replacing ? places.ToArray() : new (Vector3, float)[0];
             loggedDebugLamps = DebugView == 5;
 
             // the shadowed lamps' cube maps (DepthShading.LampShadows.cs), which change the target, shaders and states:
@@ -301,6 +329,8 @@ namespace Horizon.Ui {
 
             // each map's lamp (place in view space and reach) and how much of its shadow shows, looked up once in the
             // shader before its lights' loop; and each mapped light's map
+            var mapShare = new float[chosen.Count];
+
             for (var k = 0; k < MostShadowSlots; k++) {
                 var lamp = which[k];
 
@@ -312,6 +342,7 @@ namespace Horizon.Ui {
 
                 if (lamp >= 0) {
                     constants[ColoursAt + lamp * 4 + 3] = k;
+                    mapShare[lamp] = lampShadowShares[k];
                 }
 
                 device.SetTexture(1 + k, lamp >= 0 ? lampCubes[k] : null);
@@ -323,6 +354,21 @@ namespace Horizon.Ui {
                 device.SamplerState[1 + k].AddressW = TextureAddress.Clamp;
             }
 
+            if (DebugView == 5 && !loggedDebugMaps) {
+                for (var i = 0; i < chosen.Count; i++) {
+                    PluginCore.LogFile($"[lamps] debug light {i}: map slot {constants[ColoursAt + i * 4 + 3]:0}, "
+                        + $"map share {mapShare[i]:0.##}, indoor {indoor[i]}, colour {constants[ColoursAt + i * 4]:0.###} "
+                        + $"{constants[ColoursAt + i * 4 + 1]:0.###} {constants[ColoursAt + i * 4 + 2]:0.###}, "
+                        + $"reach {constants[PlacesAt + i * 4 + 3]:0.0}");
+                }
+            }
+
+            loggedDebugMaps = DebugView == 5;
+
+            GameLampSwitch.Places = replacing ? HandOver(chosen, indoor, mapShare, constants,
+                Math.Max(1, LampOptions.ClampedReach / 100f)) : new (Vector3, float)[0];
+            OutdoorTint(constants);
+
             var state = device.RenderState;
             state.AlphaBlendEnable = true;
             DeviceCalls.UseShaders(device, vertexShader, lampShader);
@@ -333,6 +379,11 @@ namespace Horizon.Ui {
                 state.AlphaBlendEnable = false;
                 DeviceCalls.PixelConstants(device, 0, constants);
                 device.DrawUserPrimitives(PrimitiveType.TriangleStrip, 2, Quad);
+
+                if (DebugView == 5) {
+                    DrawLampMarkers(device, constants, chosen.Count, projection.M11, projection.M22);
+                }
+
                 return;
             }
 
@@ -345,10 +396,10 @@ namespace Horizon.Ui {
 
             // and the frame as the lamp light left it, for Glow and, at night, for what's seen through the game's
             // see-through things (DepthShading.LampCopies.cs, DepthShading.SeeThrough.cs)
-            if ((glowing || night > 0) && beforeLamps != null) {
+            if ((glowing || (night > 0 && DrawnOverScale > 0)) && beforeLamps != null) {
                 CopyInto(device, back, width, height, ref afterLamps, ref afterLampsSurface);
                 lampCopiesReady = glowing;
-                seeThroughReady = night > 0;
+                seeThroughReady = night > 0 && DrawnOverScale > 0;
             }
         }
 
@@ -404,6 +455,70 @@ namespace Horizon.Ui {
         private int lampShaderMaps = 12;
         private bool lampShaderFailed;
 
+        /// <summary>
+        /// Each lamp's game share (GameLampSwitch.Places), the plugin's light of it cross-fading with the game's. A lamp
+        /// inside a building is the plugin's only as far as its shadow map shows: without one its light passed through
+        /// the walls, and from across a town every house lit the ground round it (the user's screenshot, Hebian-to,
+        /// November 2026). Left to the game, it lights the house's own objects and never the outdoor ground. Its map's
+        /// share eases in and out, so the hand-over does too.
+        ///
+        /// An outdoor lamp without a map (a lamp post past the nearest few, a fire) lights only to the game's own reach,
+        /// not the Reach setting's, and at UnmappedStrength, growing to full as its map eases in: unblocked, at 150% of
+        /// the game's reach it lit the ground through the houses round it (the user's screenshot, November 2026). Only
+        /// the light's own reach changes: its map is looked up with the reach it was drawn with (mapLamps).
+        /// </summary>
+        private static (Vector3, float)[] HandOver(List<(GameLight Light, Vector3 Place, float Share, bool Yours)> chosen,
+            bool[] indoor, float[] mapShare, float[] constants, float reachSetting) {
+            var places = new List<(Vector3, float)>();
+
+            for (var i = 0; i < chosen.Count; i++) {
+                var share = chosen[i].Share;
+                var c = ColoursAt + i * 4;
+
+                if (indoor[i]) {
+                    constants[c] *= mapShare[i];
+                    constants[c + 1] *= mapShare[i];
+                    constants[c + 2] *= mapShare[i];
+                    share *= mapShare[i];
+                }
+                else if (!chosen[i].Yours) {
+                    var mapped = mapShare[i];
+                    var dim = UnmappedStrength + (1 - UnmappedStrength) * mapped;
+                    constants[c] *= dim;
+                    constants[c + 1] *= dim;
+                    constants[c + 2] *= dim;
+                    var full = constants[PlacesAt + i * 4 + 3];
+                    constants[PlacesAt + i * 4 + 3] = full / reachSetting + (full - full / reachSetting) * mapped;
+                }
+
+                // the light round you stays the game's
+                if (!chosen[i].Yours) {
+                    places.Add((chosen[i].Place, 1 - share));
+                }
+            }
+
+            return places.ToArray();
+        }
+
+        /// <summary>
+        /// The colour of the game's outdoor light (its ambient and half its sun) over its mean, each channel held to 0.5
+        /// to 2; 1, 1, 1 indoors. The lamp pass multiplies the picture, which outdoors at night is already blue with
+        /// that light, and the lamps' light is divided by it in lamps.ps.hlsl, so a lamp lights a surface's own colour:
+        /// snow lit by a lamp came out bright blue (the user's screenshot, November 2026).
+        /// </summary>
+        private static unsafe void OutdoorTint(float[] constants) {
+            var cell = unchecked((uint)CoreManager.Current.Actions.Landcell);
+            var r = *(float*)0x8682B0 + *(float*)0x8682BC * 0.5f;
+            var g = *(float*)0x8682B4 + *(float*)0x8682C0 * 0.5f;
+            var b = *(float*)0x8682B8 + *(float*)0x8682C4 * 0.5f;
+            var mean = (r + g + b) / 3;
+            var outdoors = (cell & 0xFFFF) < 0x100 && mean > 0.001f && !float.IsNaN(mean);
+            constants[OutdoorTintAt] = outdoors ? Math.Max(0.5f, Math.Min(2, r / mean)) : 1;
+            constants[OutdoorTintAt + 1] = outdoors ? Math.Max(0.5f, Math.Min(2, g / mean)) : 1;
+            constants[OutdoorTintAt + 2] = outdoors ? Math.Max(0.5f, Math.Min(2, b / mean)) : 1;
+            constants[OutdoorTintAt + 3] = 1;
+        }
+
         private static float SmoothStep(float from, float to, float x) {
             var t = Math.Max(0, Math.Min(1, (x - from) / (to - from)));
             return t * t * (3 - 2 * t);
@@ -448,6 +563,7 @@ namespace Horizon.Ui {
         private const float NightEaseSeconds = 20;
         private float nightLevel;
         private bool loggedDebugLamps;
+        private bool loggedDebugMaps;
         private bool? loggedNight;
         private int nightEasedAt = Environment.TickCount;
         private int lampsEasedAt = Environment.TickCount;

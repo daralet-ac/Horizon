@@ -35,10 +35,17 @@ namespace Horizon.Ui {
         /// the first cube maps left every pixel in a lamp's shadow). So nothing nearer the light than this counts (the
         /// faces' near plane), and a draw placed within LampOwnModel of it (the lantern itself) isn't made into its map.
         /// </summary>
-        // 1 m, not the first 0.35: a beam beside the Holtburg tavern's lantern hid the wall below it from the light, so the
-        // wall went dark wherever that lamp had a shadow map, and lit again where it didn't (the user saw the lights go off
-        // and on walking about the room, November 2026)
-        private const float LampNear = 1.0f;
+        // 1 m for a while: a beam beside the Holtburg tavern's lantern hid the wall below it from the light, so the wall went
+        // dark wherever that lamp had a shadow map, and lit again where it didn't (the user saw the lights go off and on
+        // walking about the room, November 2026). Back to 0.3 m: a lantern by a pillar in landblock 8090's portal hut lit the
+        // snow outside through the side wall, a metre of it left out of the map (the user's screenshots); and since then a
+        // lamp's map eases in and out and an indoor lamp with none is the game's, so the beam's shadow no longer blinks
+        private const float LampNear = 0.3f;
+
+        // A dynamic light (a portal's, a spell's) sits in no lantern, and with 1 m a portal against a wall lit the ground
+        // behind the wall, the wall within a meter of the light being left out of its map (landblock 8090's portal hut,
+        // the user's screenshots and a depthview 5 shot, November 2026)
+        private const float DynamicLampNear = 0.2f;
 
         private const float LampOwnModel = 0.75f;
 
@@ -128,7 +135,7 @@ namespace Horizon.Ui {
         /// in when its lamp takes it and out before it's given up (lampShadowShares), so no lamp's shadows appear or vanish
         /// at once; a lamp no longer chosen at all (out of range) gives its map up straight away.
         /// </summary>
-        private int[] DrawLampShadows(Device device, IList<(Vector3 Place, float Reach, bool Casts)> chosen,
+        private int[] DrawLampShadows(Device device, IList<(Vector3 Place, float Reach, bool Casts, float Near)> chosen,
             Vector3 you, int slots, float seconds) {
             var which = new int[MostShadowSlots];
 
@@ -242,7 +249,8 @@ namespace Horizon.Ui {
                 foreach (var k in toDraw) {
                     lampCubes[k] = lampCubes[k] ?? new CubeTexture(device, LampMapSize, 1, Usage.RenderTarget, Format.R32F,
                         Pool.Default);
-                    made += DrawCube(device, lampCubes[k], chosen[holds[k]].Place, chosen[holds[k]].Reach);
+                    made += DrawCube(device, lampCubes[k], chosen[holds[k]].Place, chosen[holds[k]].Reach,
+                        chosen[holds[k]].Near);
                 }
 
                 foreach (var (index, cube) in picked) {
@@ -297,9 +305,9 @@ namespace Horizon.Ui {
         }
 
         /// <summary>One lamp's six faces, from the draws placed within its reach; how many draws, over all six.</summary>
-        private static unsafe int DrawCube(Device device, CubeTexture cube, Vector3 lamp, float reach) {
+        private static unsafe int DrawCube(Device device, CubeTexture cube, Vector3 lamp, float reach, float nearPlane) {
             var com = (IntPtr)device.UnmanagedComPointer;
-            var projection = Matrix.PerspectiveFovLH((float)(Math.PI / 2), 1, LampNear, reach);
+            var projection = Matrix.PerspectiveFovLH((float)(Math.PI / 2), 1, nearPlane, reach);
             var near = new List<ShadowDraw>();
             var limit = (reach + LampCasterMargin) * (reach + LampCasterMargin);
 

@@ -15,6 +15,13 @@
          copied over the one the game had loaded (MSB3027). -->
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <EnableSourceLink>false</EnableSourceLink>
+    <!-- And the same in Debug and Release: the configuration's name, optimisation and the pdb's path are written into
+         the dll, so a Debug build couldn't be copied over a Release loader the game had loaded (MSB3027). -->
+    <GenerateAssemblyConfigurationAttribute>false</GenerateAssemblyConfigurationAttribute>
+    <Optimize>true</Optimize>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <DefineConstants>TRACE</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="Decal.Adapter">

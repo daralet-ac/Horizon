@@ -29,6 +29,7 @@ namespace Horizon.Ui {
             }
 
             try {
+                var gameCount = lights.Count;
                 var x0 = (int)(landblock >> 8);
                 var y0 = (int)(landblock & 0xFF);
                 var seconds = (System.Environment.TickCount & 0x3FFFFFFF) / 1000f;
@@ -60,17 +61,29 @@ namespace Horizon.Ui {
 
                         foreach (var l in LightsOf((uint)((x << 8) | y))) {
                             var (east, north) = RenderOrigin.InFrame(l.Block, l.X, l.Y);
+                            var game = GameMatch(lights, gameCount, l);
 
-                            if (GameHasOne(lights, east, north, l.Z)) {
+                            // the game has this light already: at the model's offset, so it's moved into the lamp
+                            if (game >= 0) {
+                                if (l.FromModel) {
+                                    var moved = lights[game];
+                                    moved.East = east;
+                                    moved.North = north;
+                                    moved.Height = l.Z;
+                                    lights[game] = moved;
+                                }
+
                                 continue;
                             }
 
                             var flicker = l.Fire ? FireLights.Flicker(l.Seed, seconds) : 1;
+                            var (red, green, blue) = LampColour(l.Colour);
                             lights.Add(new GameLight {
-                                Type = 0, Cell = l.Block << 16, East = east, North = north, Height = l.Z,
-                                Red = l.Fire ? FireLights.Red * flicker : ((l.Colour >> 16) & 0xFF) / 255f,
-                                Green = l.Fire ? FireLights.Green * flicker : ((l.Colour >> 8) & 0xFF) / 255f,
-                                Blue = l.Fire ? FireLights.Blue * flicker : (l.Colour & 0xFF) / 255f,
+                                Type = 0, Cell = (l.Block << 16) | (l.Indoor ? 0x100u : 0), East = east, North = north,
+                                Height = l.Z,
+                                Red = l.Fire ? FireLights.Red * flicker : red,
+                                Green = l.Fire ? FireLights.Green * flicker : green,
+                                Blue = l.Fire ? FireLights.Blue * flicker : blue,
                                 Intensity = l.Intensity, Falloff = l.Falloff,
                             });
                         }
@@ -83,18 +96,49 @@ namespace Horizon.Ui {
             }
         }
 
-        private static bool GameHasOne(List<GameLight> lights, float east, float north, float height) {
-            foreach (var g in lights) {
+        /// <summary>
+        /// A placed light's colour, 0xRRGGBB as the client reads it (RGBColor::SetColor32, 0x451A60). The game never
+        /// lights with these, so nobody has seen them: the lamp posts in landblock 8090 carry 0x0064FF, a deep blue,
+        /// and the snow round every post in town went bright blue under flames that burn yellow (the user's
+        /// screenshots, November 2026). Given as it is: the lamp pass warms a cool one as it does the game's own lamps
+        /// (DepthShading.LampWarm), so both follow the same rule.
+        /// </summary>
+        private static (float Red, float Green, float Blue) LampColour(uint colour) {
+            return (((colour >> 16) & 0xFF) / 255f, ((colour >> 8) & 0xFF) / 255f, (colour & 0xFF) / 255f);
+        }
+
+        /// <summary>
+        /// Which of the game's own lights (the first gameCount) is this placed light, -1 for none: one within a meter
+        /// of where the game puts it (for a model's light, the model's offset; for a fire, its place). The first build
+        /// also took any light of the same colour, intensity and falloff within 10 m for it, which dropped two real
+        /// lanterns outside 8090's portal hut: both they and the game's lanterns inside sat 2.8 m off their lamps.
+        /// </summary>
+        private static int GameMatch(List<GameLight> lights, int gameCount, PlacedLight placed) {
+            var (east, north) = placed.FromModel
+                ? RenderOrigin.InFrame(placed.Block, placed.GameX, placed.GameY)
+                : RenderOrigin.InFrame(placed.Block, placed.X, placed.Y);
+            var height = placed.FromModel ? placed.GameZ : placed.Z;
+
+            for (var i = 0; i < gameCount; i++) {
+                var g = lights[i];
+
+                // only the game's steady lights are a placed object's: the dim light it hangs a few meters ahead of
+                // you passed within a meter of where a lamp post's light would be, was taken for it and moved into
+                // the post, and the post went dark for those few steps (the user, 8090, November 2026)
+                if (g.Dynamic) {
+                    continue;
+                }
+
                 var dx = g.East - east;
                 var dy = g.North - north;
                 var dz = g.Height - height;
 
                 if (dx * dx + dy * dy + dz * dz < 1) {
-                    return true;
+                    return i;
                 }
             }
 
-            return false;
+            return -1;
         }
 
         private static List<PlacedLight> LightsOf(uint block) {
@@ -160,7 +204,8 @@ namespace Horizon.Ui {
             }
 
             foreach (var light in setup.Lights.Values) {
-                // the light's place in the model turned by the object's quaternion (v + 2w(q x v) + 2 q x (q x v))
+                // where the game puts it: the light's place in the model turned by the object's quaternion
+                // (v + 2w(q x v) + 2 q x (q x v))
                 var v = light.ViewerSpaceLocation.Origin;
                 var q = frame.Orientation;
                 var tx = 2 * (q.Y * v.Z - q.Z * v.Y);
@@ -169,11 +214,59 @@ namespace Horizon.Ui {
                 var x = v.X + q.W * tx + (q.Y * tz - q.Z * ty);
                 var y = v.Y + q.W * ty + (q.Z * tx - q.X * tz);
                 var z = v.Z + q.W * tz + (q.X * ty - q.Y * tx);
+                var (lampX, lampY, lampZ) = InTheLamp(setup, v, x, y, z);
                 found.Add(new PlacedLight {
-                    Block = block, X = frame.Origin.X + x, Y = frame.Origin.Y + y, Z = frame.Origin.Z + z,
-                    Colour = light.Color, Intensity = light.Intensity, Falloff = light.Falloff,
+                    Block = block, X = frame.Origin.X + lampX, Y = frame.Origin.Y + lampY, Z = frame.Origin.Z + lampZ,
+                    Colour = light.Color, Intensity = light.Intensity, Falloff = light.Falloff, FromModel = true,
+                    GameX = frame.Origin.X + x, GameY = frame.Origin.Y + y, GameZ = frame.Origin.Z + z,
                 });
+
+                if (loggedPlaces++ < 6) {
+                    PluginCore.LogFile($"[lamps] the light of {model:X8} in {block:X4}: offset {v.X:0.00} {v.Y:0.00} "
+                        + $"{v.Z:0.00} in the model, {lampX:0.00} {lampY:0.00} {lampZ:0.00} from the object in the lamp "
+                        + $"(the model {ModelTop(setup):0.00} m tall, {ModelRadius(setup):0.00} across)");
+                }
             }
+        }
+
+        private static int loggedPlaces;
+
+        /// <summary>
+        /// Where in the lamp a model's light goes, from the object's origin (meters, turned as the object): a light the
+        /// model places beyond its own size is a key light shining on it, as the lanterns' at (-2, -2, 2) m, 2.8 m off
+        /// the post (the user: "almost every lamp's actual light position is off", November 2026; markers drawn at
+        /// each light's place in depthview 5 showed it), so it's taken in over the object's origin, at its height but
+        /// no higher than near the model's top. One within the model's size (a lamp on an arm) stays where it is.
+        /// </summary>
+        private static (float X, float Y, float Z) InTheLamp(SetupModel setup, UtilityBelt.Common.Messages.Types.Vector3 offset, float x, float y,
+            float z) {
+            var radius = ModelRadius(setup);
+            var top = ModelTop(setup);
+
+            if (radius > 0 && offset.X * offset.X + offset.Y * offset.Y <= radius * radius
+                && (top <= 0 || offset.Z <= top)) {
+                return (x, y, z);
+            }
+
+            var height = top > 0 ? Math.Min(offset.Z, top * 0.9f) : offset.Z;
+            return (0, 0, Math.Max(0.2f, height));
+        }
+
+        /// <summary>How tall a model is, meters (its height, else its sorting sphere's top; 0 if neither).</summary>
+        private static float ModelTop(SetupModel setup) {
+            if (setup.Height > 0.3f) {
+                return setup.Height;
+            }
+
+            var sphere = setup.SortingSphere;
+            return sphere != null && sphere.Radius > 0 ? sphere.Origin.Z + sphere.Radius : 0;
+        }
+
+        /// <summary>How far a model reaches from its origin across the ground, meters (its sorting sphere's).</summary>
+        private static float ModelRadius(SetupModel setup) {
+            var sphere = setup.SortingSphere;
+            return sphere != null ? sphere.Radius + (float)Math.Sqrt(sphere.Origin.X * sphere.Origin.X
+                + sphere.Origin.Y * sphere.Origin.Y) : 0;
         }
 
         /// <summary>Let go at shutdown (a hot reload keeps every build's statics).</summary>

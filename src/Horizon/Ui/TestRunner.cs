@@ -582,6 +582,18 @@ namespace Horizon.Ui {
                 case "depthview":
                     DepthShading.DebugView = value;
                     break;
+                case "lamponly":
+                    DepthShading.OnlyLamp = value;
+                    break;
+                case "seethrough":
+                    DepthShading.DrawnOverScale = value;
+                    break;
+                case "seethroughtint":
+                    DepthShading.TintOnly = value / 100f;
+                    break;
+                case "lampwarm":
+                    DepthShading.LampWarmPercent = value;
+                    break;
                 case "fog":
                     options.Fog = value;
                     break;

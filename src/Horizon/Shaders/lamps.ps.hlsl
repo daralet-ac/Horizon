@@ -43,6 +43,7 @@ float4 viewToWorld[3] : register(c82); // rows: a direction in view space to the
 float4 night : register(c85);      // how much darker (0 day, up to 0.8), lamps times this, the sky's share, replacing (w)
 float4 mapLamps[12] : register(c86); // each map's lamp: view-space place (xyz) and reach (m, 0 for none)
 float4 mapShares[3] : register(c98); // how much of each map's shadow shows, eased in and out (0 to 1)
+float4 outdoorTint : register(c101); // the game's outdoor light's colour over its mean (1, 1, 1 indoors)
 
 float ViewZ(float d) {
     return projection.y / (d - projection.x);
@@ -348,7 +349,13 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
         return float4(left, left, left, 1);
     }
 
-    // the light pass: darker by the night, brighter by the lamps (stronger at night), as the picture times twice it
-    float3 factor = (1 - darkness) + added * settings.x * night.y;
-    return float4(saturate(factor * 0.5), 1);
+    // the light pass: darker by the night, brighter by the lamps (stronger at night), as the picture times twice it.
+    // The picture is already lit by the game's outdoor light, blue at night, so the lamps' light is divided by that
+    // light's tint (outdoorTint), lighting the surface's own colour and not the blue on it; and when a channel would
+    // pass twice, all three are scaled down together, keeping the lamp's hue: clipped one by one, a strong warm lamp
+    // came out as the picture doubled, and snow lit by Hebian-to's lamps went bright blue (the user's screenshot,
+    // November 2026)
+    float3 factor = (1 - darkness) + added * settings.x * night.y / outdoorTint.rgb;
+    factor *= min(1, 2 / max(max(factor.r, factor.g), max(factor.b, 0.0001)));
+    return float4(factor * 0.5, 1);
 }
