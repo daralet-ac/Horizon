@@ -357,7 +357,14 @@ dotnet test tests/Horizon.Tests/Horizon.Tests.csproj
   the Holtburg overlook and Hebian-to: the game's own load shows as slow frames only entering portal space and the
   second you come out, so it's done 1 to 2 seconds after arriving; with 4 the far land came 8 s after arriving
   instead of 16 to 19, billboards 10 to 11 instead of 18 to 21, and none of the eight crashed (too few to prove it
-  safe: about one long teleport in 15 crashes whatever the plugin does). The `[teleport]` line in log.txt (`Ui/TeleportTimeline.cs`) times each stage from
+  safe: about one long teleport in 15 crashes whatever the plugin does). **The landscape is set before login**
+  (`DrawDistance.Prelogin.cs`, `SetBeforeLogin`, on; test step `set prelogin 0|1`): until logged in, the int at
+  `0x81FFB4` holds the setting's radius (the game's own kept and put back when off or at shutdown), so the game's login
+  load is already at it and nothing reloads after; it had been left off, and a teleport two seconds after the reload
+  that then came 4 s after arriving crashed at `0x58712F` (November 29, 2026). **Shutdown leaves the radius as it
+  is** (`ReloadAtGameRadius`): it reloads only if the rings or density were changed, at the radius loaded; it went
+  back to the game's own every time, so a hot reload made two reloads (down to 3, then the new copy's up to 8), and a
+  teleport a second after the second crashed the game (`0x58712F`, the same day). The `[teleport]` line in log.txt (`Ui/TeleportTimeline.cs`) times each stage from
   entering portal space: the portal, "game settled" (the start of the first second after it with no frame over 100 ms,
   when the game's own load is done; never behind another window, where the game holds itself to 9 fps), full detail, far land and billboards; a test run's `set arrivalwait N` sets the
   wait after a teleport, to see how short it could be (the user's question, November 2026). Untested in the game when written. The memory guard learns its MB a unit from each load of 10 units or more (`megabytesPerCost`, a quarter over what was measured, between 2 and 8): its fixed 8 refused settings that fit by a gigabyte once the billboards were lean.

@@ -10,7 +10,9 @@ namespace Horizon.Ui {
     /// storage, so while not logged in that's written with the setting's radius, the game's own kept
     /// (savedLandscape) for everything that asks for the game's (GameOwnLandscape), and put back when the draw distance
     /// is turned off or the plugin stops. A hot reload starts logged in, so changes nothing. `[draw-distance] before
-    /// login` lines in log.txt. Untested in the game when written.
+    /// login` lines in log.txt. It was left off (false) after a round of crash tests turned it off with everything
+    /// else, and the crash came back as it was described here (November 29, 2026: logged in, teleported, the plugin's
+    /// reload 3 to 8 four seconds after arriving, a teleport two seconds later, 0x58712F): on to start again.
     /// </summary>
     internal sealed partial class DrawDistance {
         /// <summary>The game's own landscape radius, while the int at 0x81FFB4 holds the setting's instead.</summary>
@@ -20,7 +22,7 @@ namespace Horizon.Ui {
         private unsafe int GameOwnLandscape => savedLandscape ?? *(int*)GameLandscapeRadius;
 
         /// <summary>Whether the landscape is set before login (a test run's `set prelogin 0|1`).</summary>
-        internal static bool SetBeforeLogin = false;
+        internal static bool SetBeforeLogin = true;
 
         /// <summary>While not logged in, the setting's landscape radius put where the game's login load reads it.</summary>
         private unsafe void PrepareBeforeLogin() {

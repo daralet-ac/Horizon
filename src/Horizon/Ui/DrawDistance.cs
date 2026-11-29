@@ -153,9 +153,12 @@ namespace Horizon.Ui {
             MeasureLoad();
 
             if (loadedCost <= 0) {
-                // at login what's loaded is the game's own: the first far settings are measured against it
+                // at login what's loaded is the game's own scenery, at the landscape the LScape has (the setting's,
+                // when it was set before login): the first far settings are measured against it
+                var box = *(IntPtr*)SmartBoxPointer;
+                var held = box == IntPtr.Zero ? IntPtr.Zero : *(IntPtr*)((byte*)box + SmartBoxLScape);
                 loadedCost = Cost(DrawDistanceOptions.GameSceneryRadius, 100, DrawDistanceOptions.GameSceneryRadius,
-                    gameLandscape);
+                    held != IntPtr.Zero && *(int*)held >= 1 ? *(int*)held : gameLandscape);
             }
 
             var costBefore = loadedCost;
@@ -372,7 +375,7 @@ namespace Horizon.Ui {
             RestoreGameLandscape();
 
             // the game's own back, whatever the reason this is going: a hot reload, the plugin turned off. The landscape is
-            // only loaded again if the rings or its radius were this class's
+            // only loaded again if the rings or the density were this class's, at the radius it has (ReloadAtGameRadius)
             try {
                 var reload = false;
 
@@ -397,20 +400,28 @@ namespace Horizon.Ui {
             }
         }
 
-        /// <summary>The landscape loaded again at the game's radius, if it isn't at it or the rings changed.</summary>
+        /// <summary>
+        /// The landscape loaded again at shutdown, only if the rings or the density changed (their blocks remade as the
+        /// game's), and at the radius it has: a radius alone isn't worth a reload. It used to go back to the game's own
+        /// radius every time, so a hot reload made two whole reloads, the old copy's down to 3 and the new copy's back up
+        /// to 8 twelve seconds later, and a teleport a second after that crashed the game three teleports on (0x58712F,
+        /// November 29, 2026). The game's own radius comes back on its next login or change of region.
+        /// </summary>
         private unsafe void ReloadAtGameRadius(bool ringsChanged) {
-            if (CoreManager.Current.CharacterFilter.LoginStatus != 3) {
+            if (CoreManager.Current.CharacterFilter.LoginStatus != 3 || !ringsChanged) {
                 return;
             }
 
             var smartBox = *(IntPtr*)SmartBoxPointer;
             var lscape = smartBox == IntPtr.Zero ? IntPtr.Zero : *(IntPtr*)((byte*)smartBox + SmartBoxLScape);
-            var radius = GameOwnLandscape;
+            var radius = lscape == IntPtr.Zero ? 0 : *(int*)lscape;
 
-            if (lscape == IntPtr.Zero || radius < 1 || (!ringsChanged && *(int*)lscape == radius)) {
+            if (radius < 1) {
                 return;
             }
 
+            PluginCore.LogFile($"[draw-distance] shutting down: the landscape loaded again at {radius} for the game's "
+                + "own rings");
             Marshal.GetDelegateForFunctionPointer<SetMidRadiusCall>((IntPtr)SetMidRadiusAddress)(smartBox, radius);
         }
 
