@@ -987,7 +987,14 @@ dotnet test tests/Horizon.Tests/Horizon.Tests.csproj
   darkening outdoors after dark) **spares what's bright already** (`spare` in lamps.ps.hlsl, from a copy of the frame
   so far on sampler 13, `beforeLamps` in `DepthShading.LampCopies.cs`): brightest channel 0.55 to 0.9 eases it off, so the lamps' glass,
   portals and the moon, drawn self-lit, keep their glow; at 80% night a lamp's glass measured 141 against 255 without
-  (test shots in Hebian-to's square, November 2026). The crystals' flames, being see-through and drawn after, were never
+  (test shots in Hebian-to's square, November 2026). **Leaves' soft edges are see-through things too**: a tree's
+  canopy draws its edges from the game's see-through list, after the night pass, so at night every gap in a canopy
+  had a light outline (the user's screenshot, November 2026; tried in the game under Glenden Wood's trees: gone with
+  the list left undrawn, there with sharpening, anti-aliasing, shading and both shadows off, not the sky's lighter
+  darkening, which a first build wrongly blamed). So while the list is drawn the game's sun (its directional light)
+  and the ambient render state (139) are scaled by the night's share (`GameLampSwitch.NightShare`, 1 - darkness,
+  set by the lamp pass, 1 again on RenderFrame), and the switch is in whenever Lamp light is on; lamps and what glows
+  of itself are left whole (the portal kept its glow). Seen in the game: the outlines gone, but faint ones were left under a tree beside you (the user's screenshot): the game sets no lights for the see-through list (the test step `probe` now logs the lights, materials and lighting states set in each part of the frame), so it's lit by whatever the world's last object had, the light round you among them, which the night darkens on everything else; so the lamps the plugin leaves to the game (`GameLampSwitch.DarkensAtNight`) are scaled by the night's share too. The probe calls the device's own functions by address (function pointers): a slot already hooked by another loaded copy marshalled to that copy's delegate type, which couldn't be cast (an InvalidCastException), and the probe it broke left the game drawing everything red until a restart. The crystals' flames, being see-through and drawn after, were never
   darkened (203 against 215); their halos over a night sky are only darker by the sky behind. Untested in the game when
   written. **What shows through see-through things isn't darkened** (`Ui/DepthShading.SeeThrough.cs`,
   seethrough.ps.hlsl): the crystals are partly see-through and drawn after the night pass, over ground it had

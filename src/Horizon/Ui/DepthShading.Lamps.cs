@@ -218,6 +218,8 @@ namespace Horizon.Ui {
                 return;
             }
 
+            // the game's see-through things, drawn after this pass, darkened by as much (GameLampSwitch)
+            GameLampSwitch.NightShare = 1 - night;
             var constants = new float[ConstantFloats];
             constants[NightAt] = night;
             constants[NightAt + 1] = glow;

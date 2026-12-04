@@ -25,6 +25,11 @@ namespace Horizon.Ui {
         private const int SetFvfSlot = 89;
         private const int SetVertexShaderSlot = 92;
         private const int SetStreamSourceSlot = 100;
+        private const int SetMaterialSlot = 49;
+        private const int SetLightSlot = 51;
+        private const int LightEnableSlot = 53;
+        private const int SetRenderStateSlot = 57;
+        private const int SetTextureStageStateSlot = 67;
         private const int VertexBufferGetDescSlot = 13;
 
         [UnmanagedFunctionPointer(CallingConvention.StdCall)]
@@ -59,6 +64,12 @@ namespace Horizon.Ui {
         [UnmanagedFunctionPointer(CallingConvention.StdCall)]
         private delegate int GetDescCall(IntPtr buffer, int* desc);
 
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        private delegate int StateCall(IntPtr device, int state, int value);
+
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        private delegate int StageStateCall(IntPtr device, int stage, int state, int value);
+
         [DllImport("kernel32.dll")]
         private static extern bool VirtualProtect(IntPtr address, UIntPtr size, uint protect, out uint old);
 
@@ -76,16 +87,25 @@ namespace Horizon.Ui {
         private static IntPtr stream0;
         private static int stream0Stride;
 
-        private static OneCall beginScene;
-        private static TransformCall setTransform;
-        private static DrawCall drawPrimitive;
-        private static DrawIndexedCall drawIndexed;
-        private static DrawUpCall drawUp;
-        private static DrawIndexedUpCall drawIndexedUp;
-        private static PointerCall setDeclaration;
-        private static FvfCall setFvf;
-        private static PointerCall setShader;
-        private static StreamCall setStream;
+        private static delegate* unmanaged[Stdcall]<IntPtr, int> beginScene;
+        private static delegate* unmanaged[Stdcall]<IntPtr, int, float*, int> setTransform;
+        private static delegate* unmanaged[Stdcall]<IntPtr, int, int, int, int> drawPrimitive;
+        private static delegate* unmanaged[Stdcall]<IntPtr, int, int, int, int, int, int, int> drawIndexed;
+        private static delegate* unmanaged[Stdcall]<IntPtr, int, int, IntPtr, int, int> drawUp;
+        private static delegate* unmanaged[Stdcall]<IntPtr, int, int, int, int, IntPtr, int, IntPtr, int, int>
+            drawIndexedUp;
+        private static delegate* unmanaged[Stdcall]<IntPtr, IntPtr, int> setDeclaration;
+        private static delegate* unmanaged[Stdcall]<IntPtr, int, int> setFvf;
+        private static delegate* unmanaged[Stdcall]<IntPtr, IntPtr, int> setShader;
+        private static delegate* unmanaged[Stdcall]<IntPtr, int, IntPtr, int, int, int> setStream;
+        private static delegate* unmanaged[Stdcall]<IntPtr, IntPtr, int> setMaterial;
+        private static delegate* unmanaged[Stdcall]<IntPtr, int, int, int> lightEnable;
+        private static delegate* unmanaged[Stdcall]<IntPtr, int, int, int> setRenderState;
+        private static delegate* unmanaged[Stdcall]<IntPtr, int, int, int, int> setStageState;
+        private static delegate* unmanaged[Stdcall]<IntPtr, int, float*, int> setLight;
+
+        // the lighting the see-through things are drawn with, each different value once
+        private static readonly HashSet<string> lighting = new HashSet<string>();
 
         /// <summary>Whether a probe is running (from one RenderFrame to the next).</summary>
         public static bool Running { get; private set; }
@@ -102,18 +122,24 @@ namespace Horizon.Ui {
             counts.Clear();
             worlds.Clear();
             samples.Clear();
+            lighting.Clear();
             phase = 0;
             vtable = *(IntPtr**)(IntPtr)device.UnmanagedComPointer;
-            Patch<OneCall>(BeginSceneSlot, BeginScene, out beginScene);
-            Patch<TransformCall>(SetTransformSlot, SetTransform, out setTransform);
-            Patch<DrawCall>(DrawPrimitiveSlot, DrawPrimitive, out drawPrimitive);
-            Patch<DrawIndexedCall>(DrawIndexedPrimitiveSlot, DrawIndexed, out drawIndexed);
-            Patch<DrawUpCall>(DrawPrimitiveUpSlot, DrawUp, out drawUp);
-            Patch<DrawIndexedUpCall>(DrawIndexedPrimitiveUpSlot, DrawIndexedUp, out drawIndexedUp);
-            Patch<PointerCall>(SetVertexDeclarationSlot, SetDeclaration, out setDeclaration);
-            Patch<FvfCall>(SetFvfSlot, SetFvf, out setFvf);
-            Patch<PointerCall>(SetVertexShaderSlot, SetShader, out setShader);
-            Patch<StreamCall>(SetStreamSourceSlot, SetStream, out setStream);
+            beginScene = (delegate* unmanaged[Stdcall]<IntPtr, int>)Patch<OneCall>(BeginSceneSlot, BeginScene);
+            setTransform = (delegate* unmanaged[Stdcall]<IntPtr, int, float*, int>)Patch<TransformCall>(SetTransformSlot, SetTransform);
+            drawPrimitive = (delegate* unmanaged[Stdcall]<IntPtr, int, int, int, int>)Patch<DrawCall>(DrawPrimitiveSlot, DrawPrimitive);
+            drawIndexed = (delegate* unmanaged[Stdcall]<IntPtr, int, int, int, int, int, int, int>)Patch<DrawIndexedCall>(DrawIndexedPrimitiveSlot, DrawIndexed);
+            drawUp = (delegate* unmanaged[Stdcall]<IntPtr, int, int, IntPtr, int, int>)Patch<DrawUpCall>(DrawPrimitiveUpSlot, DrawUp);
+            drawIndexedUp = (delegate* unmanaged[Stdcall]<IntPtr, int, int, int, int, IntPtr, int, IntPtr, int, int>)Patch<DrawIndexedUpCall>(DrawIndexedPrimitiveUpSlot, DrawIndexedUp);
+            setDeclaration = (delegate* unmanaged[Stdcall]<IntPtr, IntPtr, int>)Patch<PointerCall>(SetVertexDeclarationSlot, SetDeclaration);
+            setFvf = (delegate* unmanaged[Stdcall]<IntPtr, int, int>)Patch<FvfCall>(SetFvfSlot, SetFvf);
+            setShader = (delegate* unmanaged[Stdcall]<IntPtr, IntPtr, int>)Patch<PointerCall>(SetVertexShaderSlot, SetShader);
+            setStream = (delegate* unmanaged[Stdcall]<IntPtr, int, IntPtr, int, int, int>)Patch<StreamCall>(SetStreamSourceSlot, SetStream);
+            setMaterial = (delegate* unmanaged[Stdcall]<IntPtr, IntPtr, int>)Patch<PointerCall>(SetMaterialSlot, SetMaterial);
+            setLight = (delegate* unmanaged[Stdcall]<IntPtr, int, float*, int>)Patch<TransformCall>(SetLightSlot, SetLight);
+            lightEnable = (delegate* unmanaged[Stdcall]<IntPtr, int, int, int>)Patch<StateCall>(LightEnableSlot, LightEnable);
+            setRenderState = (delegate* unmanaged[Stdcall]<IntPtr, int, int, int>)Patch<StateCall>(SetRenderStateSlot, SetRenderState);
+            setStageState = (delegate* unmanaged[Stdcall]<IntPtr, int, int, int, int>)Patch<StageStateCall>(SetTextureStageStateSlot, SetStageState);
             Running = true;
         }
 
@@ -139,6 +165,10 @@ namespace Horizon.Ui {
                 PluginCore.LogFile("[probe] " + sample);
             }
 
+            foreach (var line in lighting.Take(120)) {
+                PluginCore.LogFile("[probe] lighting " + line);
+            }
+
             return $"{lines.Count} kinds of call, {worlds.Count} World matrices (see log.txt)";
         }
 
@@ -149,11 +179,14 @@ namespace Horizon.Ui {
             }
         }
 
-        private static void Patch<T>(int slot, T ours, out T original) where T : Delegate {
-            originals[slot] = vtable[slot];
-            original = Marshal.GetDelegateForFunctionPointer<T>(vtable[slot]);
+        private static IntPtr Patch<T>(int slot, T ours) where T : Delegate {
+            // the slot's own function called by its address: another loaded copy's hook there would marshal to that copy's
+            // delegate type, which can't be cast to ours
+            var original = vtable[slot];
+            originals[slot] = original;
             kept.Add(ours);
             Write(slot, Marshal.GetFunctionPointerForDelegate(ours));
+            return original;
         }
 
         private static void Write(int slot, IntPtr value) {
@@ -239,6 +272,62 @@ namespace Horizon.Ui {
         private static int SetShader(IntPtr device, IntPtr shader) {
             Count(shader == IntPtr.Zero ? "SetVertexShader none" : "SetVertexShader a shader");
             return setShader(device, shader);
+        }
+
+        private static void Lighting(string line) {
+            if (phase != 0 && !Ours && lighting.Count < 400) {
+                lighting.Add(Phase + " " + line);
+            }
+        }
+
+        private static int SetMaterial(IntPtr device, IntPtr material) {
+            Count("SetMaterial");
+
+            if (material != IntPtr.Zero) {
+                // D3DMATERIAL9: diffuse, ambient, specular, emissive (four floats each), power
+                var m = (float*)material;
+                Lighting($"material diffuse {m[0]:0.##} {m[1]:0.##} {m[2]:0.##} {m[3]:0.##} ambient {m[4]:0.##} "
+                    + $"{m[5]:0.##} {m[6]:0.##} emissive {m[12]:0.##} {m[13]:0.##} {m[14]:0.##}");
+            }
+
+            return setMaterial(device, material);
+        }
+
+        private static int SetLight(IntPtr device, int index, float* light) {
+            Count("SetLight");
+
+            if (light != null) {
+                Lighting($"light {index} type {*(int*)light} diffuse {light[1]:0.##} {light[2]:0.##} {light[3]:0.##} "
+                    + $"ambient {light[9]:0.##} {light[10]:0.##} {light[11]:0.##} range {light[19]:0.#}");
+            }
+
+            return setLight(device, index, light);
+        }
+
+        private static int LightEnable(IntPtr device, int index, int on) {
+            Count("LightEnable");
+            Lighting($"light {index} enabled {on}");
+            return lightEnable(device, index, on);
+        }
+
+        private static int SetRenderState(IntPtr device, int state, int value) {
+            Count("SetRenderState");
+
+            // fog colour 34, lighting 137, ambient 139, colour vertex 141, material sources 145 to 148
+            if (state == 34 || state == 137 || state == 139 || state == 141 || (state >= 145 && state <= 148)) {
+                Lighting($"render state {state} = {value:X}");
+            }
+
+            return setRenderState(device, state, value);
+        }
+
+        private static int SetStageState(IntPtr device, int stage, int state, int value) {
+            // colour op 1, its arguments 2 and 3
+            if (state >= 1 && state <= 3) {
+                Lighting($"stage {stage} state {state} = {value}");
+            }
+
+            return setStageState(device, stage, state, value);
         }
 
         private static int SetStream(IntPtr device, int stream, IntPtr buffer, int offset, int stride) {

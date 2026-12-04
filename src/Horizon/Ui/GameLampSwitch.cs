@@ -29,12 +29,23 @@ namespace Horizon.Ui {
     /// lamps go back to the game's own (BeginSeeThrough), and after it to the plugin's share (EndSeeThrough): dimmed
     /// with the rest, the spire's glow and the crystals went dark (the user's screenshots, November 2026).
     /// </para>
+    /// <para>
+    /// The night (the lamp pass's darkening) comes before that list too, and a tree's leaves draw their soft edges from
+    /// it: undarkened, every gap in a canopy had a light outline at night (the user's screenshot, November 2026; gone
+    /// with the list left undrawn). So while it's drawn the sun's light (directional, Type 3) and the ambient render
+    /// state are scaled by NightShare, as the night pass scales the rest; lamps and what glows of itself (emissive,
+    /// unlit) are left whole, as the night pass spares the bright.
+    /// </para>
     /// One vtable for every device of a kind, so patched once, put back when off and at shutdown. `[lamps]` lines in
     /// log.txt.
     /// </summary>
     internal static unsafe class GameLampSwitch {
         private const int SetLightSlot = 51;
         private const int LightEnableSlot = 53;
+        private const int SetRenderStateSlot = 57;
+        private const int GetRenderStateSlot = 58;
+        private const int AmbientState = 139;
+        private const int DirectionalType = 3;
 
         /// <summary>D3DLIGHT9's size, and where its colours (Diffuse, Specular, Ambient, four floats each) and place are.</summary>
         private const int LightSize = 104;
@@ -56,6 +67,12 @@ namespace Horizon.Ui {
         [UnmanagedFunctionPointer(CallingConvention.StdCall)]
         private delegate int LightCall(IntPtr device, int index, byte* light);
 
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        private delegate int SetStateCall(IntPtr device, int state, int value);
+
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        private delegate int GetStateCall(IntPtr device, int state, int* value);
+
         [DllImport("kernel32.dll")]
         private static extern bool VirtualProtect(IntPtr address, UIntPtr size, uint protect, out uint old);
 
@@ -70,6 +87,17 @@ namespace Horizon.Ui {
         private static int kept;
         private static int pointsLogged;
         private static int seeThroughDepth;
+        private static SetStateCall setState;
+        private static GetStateCall getState;
+        private static int? savedAmbient;
+
+        /// <summary>
+        /// How much of the sun and ambient the night leaves (1 - its darkness; 1 by day), set by the lamp pass each frame
+        /// before the see-through list is drawn and back to 1 on RenderFrame (DepthShading).
+        /// </summary>
+        public static float NightShare = 1;
+
+        private static bool Darkening => NightShare < 0.99f;
 
         /// <summary>Each light as the game last set it, by index: what a dimmed one is scaled from.</summary>
         private static readonly Dictionary<int, byte[]> gameSet = new Dictionary<int, byte[]>();
@@ -115,6 +143,8 @@ namespace Horizon.Ui {
                     originalSet = Marshal.GetDelegateForFunctionPointer<LightCall>(vtable[SetLightSlot]);
                     originalSetFunction = vtable[SetLightSlot];
                     setHook = SetLight;
+                    setState = Marshal.GetDelegateForFunctionPointer<SetStateCall>(vtable[SetRenderStateSlot]);
+                    getState = Marshal.GetDelegateForFunctionPointer<GetStateCall>(vtable[GetRenderStateSlot]);
                     gameSet.Clear();
                     scaled.Clear();
                     Write(&vtable[SetLightSlot], Marshal.GetFunctionPointerForDelegate(setHook));
@@ -200,10 +230,68 @@ namespace Horizon.Ui {
                         }
                     }
                 }
+
+                if (Darkening) {
+                    DarkenForNight();
+                }
             }
             catch (Exception) {
                 // nothing may escape into the game's frame
             }
+        }
+
+        /// <summary>
+        /// The sun's lights, the ambient and the lamps the plugin doesn't light (the light round you) scaled by the
+        /// night's share, for the see-through things: the game sets no lights for them, so they're lit by whatever the
+        /// last of the world had, and the light round you lit leaves' soft edges whole (the probe showed it).
+        /// </summary>
+        private static void DarkenForNight() {
+            var light = stackalloc byte[LightSize];
+
+            foreach (var pair in gameSet) {
+                if (DarkensAtNight(pair.Key, pair.Value)) {
+                    Marshal.Copy(pair.Value, 0, (IntPtr)light, LightSize);
+                    Scale(light, NightShare);
+                    originalSet(lastDevice, pair.Key, light);
+                }
+            }
+
+            int ambient;
+
+            if (getState(lastDevice, AmbientState, &ambient) == 0) {
+                savedAmbient = ambient;
+                setState(lastDevice, AmbientState, ScaleColour(ambient, NightShare));
+            }
+        }
+
+        /// <summary>The sun, or a lamp the plugin leaves to the game (the night darkens what it lit in the world).</summary>
+        private static bool DarkensAtNight(int index, byte[] light) {
+            var type = BitConverter.ToInt32(light, 0);
+            return type == DirectionalType || ((type == 1 || type == 2) && !scaled.Contains(index));
+        }
+
+        /// <summary>The sun's lights and the ambient back as the game set them.</summary>
+        private static void UndoNight() {
+            foreach (var pair in gameSet) {
+                if (DarkensAtNight(pair.Key, pair.Value)) {
+                    fixed (byte* whole = pair.Value) {
+                        originalSet(lastDevice, pair.Key, whole);
+                    }
+                }
+            }
+
+            if (savedAmbient is int ambient) {
+                setState(lastDevice, AmbientState, ambient);
+                savedAmbient = null;
+            }
+        }
+
+        /// <summary>A D3DCOLOR's red, green and blue times a share, its alpha kept.</summary>
+        private static int ScaleColour(int colour, float share) {
+            var red = (int)(((colour >> 16) & 0xFF) * share);
+            var green = (int)(((colour >> 8) & 0xFF) * share);
+            var blue = (int)((colour & 0xFF) * share);
+            return (int)(colour & 0xFF000000) | (red << 16) | (green << 8) | blue;
         }
 
         /// <summary>The see-through things are drawn: the lamps the plugin lights back to the game's share of them.</summary>
@@ -219,6 +307,7 @@ namespace Horizon.Ui {
             }
 
             try {
+                UndoNight();
                 var light = stackalloc byte[LightSize];
 
                 foreach (var index in scaled) {
@@ -265,6 +354,18 @@ namespace Horizon.Ui {
                     var lamp = type == 1 || type == 2;
                     // see-through things keep the game's lamps whole (BeginSeeThrough)
                     var share = lamp && seeThroughDepth == 0 ? GameShare(place[0], place[1], place[2]) : 1;
+
+                    // the sun or a lamp left to the game set again while the see-through things are drawn: darkened
+                    // for the night as well
+                    var darkening = seeThroughDepth > 0 && Darkening;
+                    var leftToGame = darkening && lamp && GameShare(place[0], place[1], place[2]) >= 0.99f;
+
+                    if (darkening && (type == DirectionalType || leftToGame)) {
+                        var darker = stackalloc byte[LightSize];
+                        Marshal.Copy(copy, 0, (IntPtr)darker, LightSize);
+                        Scale(darker, NightShare);
+                        return originalSet(device, index, darker);
+                    }
 
                     if (lamp && pointsLogged < 4) {
                         pointsLogged++;

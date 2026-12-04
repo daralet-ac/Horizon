@@ -179,9 +179,10 @@ namespace Horizon.Ui {
                 }
 
                 FollowSunShadows(device);
-                // the game's own lamps off while the plugin lights them with shadows (Ui/GameLampSwitch.cs)
-                GameLampSwitch.Follow(DeviceComPointer(device),
-                    LampOptions.On && LampOptions.Shadows);
+                // the game's own lamps off while the plugin lights them with shadows, and its see-through things darkened
+                // for the night (Ui/GameLampSwitch.cs); the lamp pass sets the night's share again before the next list
+                GameLampSwitch.Follow(DeviceComPointer(device), LampOptions.On);
+                GameLampSwitch.NightShare = 1;
 
                 var needsDepth = Options.On || settings.Data.Water.On || SunOptions.On || LampOptions.On;
                 // the night's change taken back behind see-through things is an image pass of its own
